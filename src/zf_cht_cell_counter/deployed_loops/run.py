@@ -85,9 +85,6 @@ def test_unet(model_path,
     output:
     given_metrics(df, polar): polar df saved as csv that has loss, dcs for test with given params etc
     """
-    ## loading in pandas for csv of hspcs counts
-    hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
-    hspcs_counts_df_list = []
     model_path = str(model_path)
     root_dir = str(root_dir)
     output_path = str(output_path)
@@ -200,7 +197,7 @@ def test_unet(model_path,
     ).to(device)
     
     ## loading in state dict -- this rn will be epoch 20
-    model.load_state_dict(torch.load(model_path))
+    model.load_state_dict(torch.load(model_path, map_location=device, weights_only=True))
     
     ap_dfs = []
     per_image_rows = []   
@@ -231,11 +228,12 @@ def test_unet(model_path,
             else:
                 print(f"Mask type: {mask_type} must be hspc or tail")
 
-            y_pred = run_model_with_postproc_rescale(
-                model=model,
-                img=img,
-                post_proc_rescale=post_proc_rescale,
-            )
+            with torch.inference_mode():
+                y_pred = run_model_with_postproc_rescale(
+                    model=model,
+                    img=img,
+                    post_proc_rescale=post_proc_rescale,
+                )
         
             if mask_type == "hspc":
                 cht_binary = cht_binary.float().to(device)
@@ -525,7 +523,8 @@ def run_unet(model_path,
     ).to(device)
     
     ## loading in state dict
-    model.load_state_dict(torch.load(model_path))
+    model.load_state_dict(torch.load(model_path, map_location=device, weights_only=True))
+    model.eval()
     
     if mask_type == "hspc":
         ap_dfs = []
@@ -533,11 +532,12 @@ def run_unet(model_path,
 
             processed_images.extend([str(p) for p in path])
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
-            y_pred = run_model_with_postproc_rescale(
-                model=model,
-                img=img,
-                post_proc_rescale=post_proc_rescale,
-            )
+            with torch.inference_mode():
+                y_pred = run_model_with_postproc_rescale(
+                    model=model,
+                    img=img,
+                    post_proc_rescale=post_proc_rescale,
+                )
             ap_metrics_df, _, _ = compare_instance_seg(y_pred=y_pred, 
                                   img=img, 
                                   mask=None, 
@@ -564,11 +564,12 @@ def run_unet(model_path,
             processed_images.extend([str(p) for p in paths])
             
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
-            y_pred = run_model_with_postproc_rescale(
-                model=model,
-                img=img,
-                post_proc_rescale=post_proc_rescale,
-            )            
+            with torch.inference_mode():
+                y_pred = run_model_with_postproc_rescale(
+                    model=model,
+                    img=img,
+                    post_proc_rescale=post_proc_rescale,
+                )
             gen_original_dimension_mask_batchwise(y_pred = y_pred, 
                                                         paths = paths, 
                                                         padding = padding, 
@@ -667,7 +668,9 @@ def run_split_cht_unet(
     
             # build + load once
             self.model = self._build_model().to(self.device)
-            self.model.load_state_dict(torch.load(model_path, map_location=self.device))
+            self.model.load_state_dict(
+                torch.load(model_path, map_location=self.device, weights_only=True)
+            )
             self.model.eval()
     
         def _build_model(self):

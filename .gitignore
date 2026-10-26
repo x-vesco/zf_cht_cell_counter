@@ -1,0 +1,10 @@
+# Optional checkout-local mirror for large pretrained artifacts. Normal users
+# rely on Hugging Face's standard cache outside this repository.
+/local_models/
+/dataset_sources.json
+/*.zip
+/*.zip.sha256
+
+# Python-generated files
+__pycache__/
+*.py[cod]
