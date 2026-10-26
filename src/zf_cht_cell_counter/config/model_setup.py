@@ -2,30 +2,32 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Optional, Union, Literal, Tuple, Mapping
 import json
+import os
 
 KEYENCE_GLOBAL_DEFAULT = {
-  "manifest_hspc":  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/geom_config.json",
-  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/keyence/updated_hspc_aug_sweep_trainfxn/keyence__combo_006/best_Unet_hspc_pick_red_original_04102026.json",
-  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/geom_config.json",
-  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_sweep/cht_training/keyence/keyence_cht__combo_008/full_img_split/best_Unet_tail_pick_red_original_04062026.json"
+  "manifest_hspc": "models/keyence/geometry.json",
+  "model_hspc": "models/keyence/hspc/best_Unet_hspc_pick_red_original_04102026.json",
+  "manifest_cht": "models/keyence/geometry.json",
+  "model_cht": "models/keyence/cht/best_Unet_tail_pick_red_original_04062026.json"
 }
 
 CS_GLOBAL_DEFAULT = {
-  "manifest_hspc":  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/geom_config.json",
-  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/updated_hspc_aug_sweep/chem_screen__combo_001/best_Unet_hspc_pick_red_normalize_original_04142026.json",
-  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/geom_config.json",
-  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/cht_training/chem_screen/chem_screen_cht__combo_007/full_img_split/best_Unet_tail_pick_red_original_rotation_04072026.json",
-  "model_cht_large": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/cht_training/chem_screen/chem_screen_cht__combo_007/large_img_split/best_Unet_tail_pick_red_original_rotation_04072026.json"
+  "manifest_hspc": "models/chem_screen/geometry.json",
+  "model_hspc": "models/chem_screen/hspc/best_Unet_hspc_pick_red_normalize_original_04142026.json",
+  "manifest_cht": "models/chem_screen/geometry.json",
+  "model_cht": "models/chem_screen/cht/best_Unet_tail_pick_red_original_rotation_04072026.json",
+  "model_cht_large": "models/chem_screen/cht_large/best_Unet_tail_pick_red_original_rotation_04072026.json"
 }
 
 COMBINED_GLOBAL_DEFAULT = {
-  "manifest_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/geom_config.json",
-  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/combined/updated_hspc_aug_sweep/combined__combo_003/best_Unet_hspc_pick_red_normalize_original_04152026.json"
+  "manifest_hspc": "models/combined/geometry.json",
+  "model_hspc": "models/combined/hspc/best_Unet_hspc_pick_red_normalize_original_04152026.json"
 }
 
-HF_ID_DEFAULT = "x-vesco"
-HF_REPO_DEFAULT = "zf_cell_counter"
-MODEL_ROOT_DEFAULT = Path('/workspace/ai_imaging_models/models')
+HF_ID_DEFAULT = os.getenv("ZF_CHT_HF_OWNER", "x-vesco")
+HF_REPO_DEFAULT = os.getenv("ZF_CHT_HF_REPO", "zf_cell_counter")
+HF_REVISION_DEFAULT = os.getenv("ZF_CHT_HF_REVISION", "7342210a59633f2942931a05416d2b1f4f2272c1")
+
 
 def apply_model_overrides(
     d: dict,
@@ -194,7 +196,6 @@ def collect_training_metadata_from_defaults(
     keyence_global: Mapping[str, Any] = KEYENCE_GLOBAL_DEFAULT,
     cs_global: Mapping[str, Any] = CS_GLOBAL_DEFAULT,
     combined_global: Mapping[str, Any] = COMBINED_GLOBAL_DEFAULT,
-    model_root: Union[str, Path] = MODEL_ROOT_DEFAULT,
     hf_id: str = HF_ID_DEFAULT,
     hf_repo: str = HF_REPO_DEFAULT,
 ) -> Dict[str, Dict[str, TrainingRunMeta]]:
@@ -219,7 +220,6 @@ def collect_training_metadata_from_defaults(
                 continue
             resolved_model_json = get_cached_file(
                 model_pth=model_json,
-                model_root=model_root,
                 hf_id=hf_id,
                 hf_repo=hf_repo,
             )
@@ -284,41 +284,30 @@ def override_modelmeta_from_args(meta: ModelMeta, args, *, name: str) -> ModelMe
 def get_cached_file(
     model_pth: Optional[Union[str, Path]] = None,
     *,
-    model_root: Union[str, Path],
     hf_id: str,
     hf_repo: str,
+    revision: Optional[str] = None,
+    allow_local: bool = False,
 ) -> Optional[Path]:
-    """
-    Resolve a model file path by checking:
-      the provided path (if exists)
-      model_root / filename
-      download from Hugging Face Hub into cache
+    """Fetch pretrained files from the Hub, or explicitly resolve a training file.
 
-    Returns:
-      Path to resolved file, or None if model_pth is None.
+    A relative Hub filename never consults the working directory. Local paths
+    are accepted only for self-trained metadata/checkpoints, not as a mirror.
     """
-    from huggingface_hub import hf_hub_download
-    
     if model_pth is None:
         return None
-    model_root_p = Path(model_root).expanduser().resolve()
-
-    # normalize model_pth to a Path
     p = Path(model_pth).expanduser()
-    if p.exists():
-        return p.resolve()
-
-    model_name = p.name  # filename only
-    candidate = (model_root_p / model_name)
-    if candidate.exists():
-        return candidate.resolve()
-
-    # download via HF Hub (cached by huggingface_hub)
-    downloaded = hf_hub_download(
-        repo_id=f"{hf_id}/{hf_repo}",
-        filename=model_name,
-    )
-    return Path(downloaded).resolve()
+    if allow_local:
+        if not p.is_file():
+            raise FileNotFoundError(f"Local self-trained model file not found: {p}")
+        return p.absolute()
+    if p.is_absolute() or ".." in p.parts:
+        raise ValueError(f"Expected a Hugging Face repository-relative filename: {model_pth}")
+    from huggingface_hub import hf_hub_download
+    return Path(hf_hub_download(
+        repo_id=f"{hf_id}/{hf_repo}", filename=p.as_posix(),
+        revision=revision if revision is not None else HF_REVISION_DEFAULT,
+    ))
 
 from typing import Any, Dict
 
@@ -542,9 +531,9 @@ def load_model(
     model_path: Optional[Union[str, Path]] = None,     # flat "best_*.json"
     kind: ModelKind,
     name: str,
-    model_root: Union[str, Path],
     hf_id: str,
     hf_repo: str,
+    pretrained: bool = False,
     ) -> ModelMeta:
       
 
@@ -578,11 +567,11 @@ def load_model(
 
     # decide source
     if model_path is not None:
-        src_path = Path(model_path).expanduser().resolve()
+        src_path = Path(model_path).expanduser().absolute()
         base = src_path.parent
         local_dict = _read_json(src_path)
     else:
-        src_path = Path(manifest_path).expanduser().resolve()
+        src_path = Path(manifest_path).expanduser().absolute()
         base = src_path.parent
         b = _read_json(src_path)
         section_key = bundle_section_for_name[name]
@@ -606,31 +595,34 @@ def load_model(
     if thr is None:
         raise KeyError(f"{src_path} missing best_threshold or cellprob_threshold")
 
-    ## default to best_model_path but if ckpt path only exists run that
-    best_model_path = local_dict.get("best_model_path")
-    checkpoint_path = local_dict.get("model_path")
-    
-    ckpt_path = best_model_path
-    
-    if best_model_path is not None:
-        best_model_expanded = Path(str(best_model_path)).expanduser()
-    
-        if not best_model_expanded.exists() and checkpoint_path is not None:
-            checkpoint_expanded = Path(str(checkpoint_path)).expanduser()
-    
-            if checkpoint_expanded.exists():
-                ckpt_path = checkpoint_path
-                print("Using backup  final checkpoint path")
-            else:
-                ckpt_path = best_model_path
+    ckpt_path = local_dict.get("best_model_path") or local_dict.get("model_path")
+    if not ckpt_path:
+        raise KeyError(f"{src_path} missing best_model_path or model_path")
+    ckpt_ref = Path(str(ckpt_path)).expanduser()
+    # Hub snapshot paths preserve repository-relative directories and revision.
+    parts = src_path.parts
+    if pretrained:
+        if "snapshots" not in parts or parts.index("snapshots") + 2 >= len(parts):
+            raise ValueError(f"Expected Hugging Face snapshot metadata: {src_path}")
+        idx = len(parts) - 1 - parts[::-1].index("snapshots")
+        revision = parts[idx + 1]
+        repo_parent = Path(*parts[idx + 2:-1])
+        if ckpt_ref.is_absolute() or ckpt_ref.parent == Path("."):
+            ckpt_ref = repo_parent / ckpt_ref.name
+        resolve_ckpt_path = get_cached_file(
+            ckpt_ref, hf_id=hf_id, hf_repo=hf_repo, revision=revision,
+        )
     else:
-        ckpt_path = checkpoint_path    
-    resolve_ckpt_path = get_cached_file(
-        model_pth=ckpt_path,
-        model_root=model_root,
-        hf_id=hf_id,
-        hf_repo=hf_repo,
-    )  
+        # Locally trained outputs remain local, including sibling checkpoint
+        # fallback for a moved bundle with an obsolete absolute training path.
+        sibling = base / ckpt_ref.name
+        candidate = sibling if sibling.is_file() else (ckpt_ref if ckpt_ref.is_absolute() else base / ckpt_ref)
+        if not candidate.is_file() and local_dict.get("model_path"):
+            backup = Path(str(local_dict["model_path"])).expanduser()
+            candidate = backup if backup.is_absolute() else base / backup
+        resolve_ckpt_path = get_cached_file(
+            candidate, hf_id=hf_id, hf_repo=hf_repo, allow_local=True,
+        )
 
     ## from now on model paths will save architecture
     arch = local_dict.get("architecture") or "Unet"
@@ -676,7 +668,6 @@ def load_pipeline_cfg(
     COMBINED_GLOBAL: Optional[dict] = None,
     HF_ID: Optional[str] = None,
     HF_REPO: Optional[str] = None,
-    MODEL_ROOT: Optional[Union[str, Path]] = None,
 ) -> PipelineCfg:
 
     # Pull from module-level globals if not provided
@@ -690,14 +681,13 @@ def load_pipeline_cfg(
         HF_ID = HF_ID_DEFAULT
     if HF_REPO is None:
         HF_REPO = HF_REPO_DEFAULT
-    if MODEL_ROOT is None:
-        MODEL_ROOT = MODEL_ROOT_DEFAULT
     
     cht_manifest_cache_json=None
     hspc_manifest_cache_json=None
     large_cht_manifest_cache_json=None
     hspc_model_cache_json=None
     
+    allow_local = getattr(args, "img_type", None) == "self_trained"
     spec = pipeline_manifest_creator(args, KEYENCE_GLOBAL, CS_GLOBAL, COMBINED_GLOBAL)
 
     # always read patch_height from HSPC manifest/bundle
@@ -714,21 +704,18 @@ def load_pipeline_cfg(
     
     if cht_manifest_json is not None:
         cht_manifest_cache_json = get_cached_file(model_pth = cht_manifest_json,
-                                                  model_root = MODEL_ROOT,
                                                   hf_id = HF_ID,
-                                                  hf_repo = HF_REPO)
+                                                  hf_repo = HF_REPO, allow_local=allow_local)
     print(f"hspc_manifest_json {hspc_manifest_json}")
     if hspc_manifest_json is not None:
         hspc_manifest_cache_json = get_cached_file(model_pth = hspc_manifest_json,
-                                                   model_root = MODEL_ROOT,
                                                    hf_id = HF_ID,
-                                                   hf_repo = HF_REPO)
+                                                   hf_repo = HF_REPO, allow_local=allow_local)
     print(f"hspc_manifest_cache_json {hspc_manifest_cache_json}")
     if large_cht_manifest_json is not None:
         large_cht_manifest_cache_json = get_cached_file(model_pth = large_cht_manifest_json,
-                                                                    model_root = MODEL_ROOT,
                                                                     hf_id = HF_ID,
-                                                                    hf_repo = HF_REPO)
+                                                                    hf_repo = HF_REPO, allow_local=allow_local)
     geom = load_geometries(
         cht_manifest_json=cht_manifest_cache_json,
         hspc_manifest_json=hspc_manifest_cache_json,
@@ -777,16 +764,15 @@ def load_pipeline_cfg(
 
     if spec.get("model_hspc") is not None:
         hspc_model_cache_json=get_cached_file(model_pth = spec.get("model_hspc"),
-                                              model_root = MODEL_ROOT,
                                               hf_id = HF_ID,
-                                              hf_repo = HF_REPO)
+                                              hf_repo = HF_REPO, allow_local=allow_local)
     # HSPC -- only one model per run
     hspc = load_model(
         kind="hspc",
         name="hspc_model",
         manifest_path=hspc_manifest_cache_json,   # bundle path if model_path=None
         model_path=hspc_model_cache_json,     # flat best json if present
-        model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO
+        hf_id=HF_ID, hf_repo=HF_REPO, pretrained=not allow_local,
     )
     hspc = override_modelmeta_from_args(hspc, args, name="hspc_model")
 
@@ -796,12 +782,10 @@ def load_pipeline_cfg(
     cht_model_cache_json = None 
     if spec.get("model_cht") is not None:
         cht_model_cache_json=get_cached_file(model_pth = spec.get("model_cht"),
-                                            model_root = MODEL_ROOT,
                                             hf_id = HF_ID,
-                                            hf_repo = HF_REPO)
+                                            hf_repo = HF_REPO, allow_local=allow_local)
                                         
-    cht = load_model(kind="cht", name="cht_model", manifest_path=cht_manifest_cache_json, model_path=cht_model_cache_json,
-                     model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
+    cht = load_model(kind="cht", name="cht_model", manifest_path=cht_manifest_cache_json, model_path=cht_model_cache_json, hf_id = HF_ID, hf_repo = HF_REPO, pretrained=not allow_local)
     cht = override_modelmeta_from_args(cht, args, name="cht_model")
     
     ## safe defaults
@@ -818,34 +802,29 @@ def load_pipeline_cfg(
     if between_cht_manifest_json is not None:
         between_cht_manifest_cache_json = get_cached_file(
             model_pth=between_cht_manifest_json,
-            model_root=MODEL_ROOT,
             hf_id=HF_ID,
             hf_repo=HF_REPO,
+            allow_local=allow_local,
         )    
     if isinstance(spec["manifest_cht"], dict):
-        alt_cht_model_cache_json= get_cached_file(model_pth = spec["manifest_cht"].get("large"),
-                                   model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
+        alt_cht_model_cache_json= get_cached_file(model_pth = spec["manifest_cht"].get("large"), hf_id = HF_ID, hf_repo = HF_REPO, allow_local=allow_local)
 
     if load_btwn:
         cht_between_model_cache=None
         if spec.get("model_cht_between") is not None:
-            cht_between_model_cache = get_cached_file(model_pth = spec.get("model_cht_between"),
-                                       model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
+            cht_between_model_cache = get_cached_file(model_pth = spec.get("model_cht_between"), hf_id = HF_ID, hf_repo = HF_REPO, allow_local=allow_local)
         cht_between = load_model(kind="cht", name="cht_model_between", 
                                  manifest_path=between_cht_manifest_cache_json or alt_cht_model_cache_json,
                                  model_path=cht_between_model_cache,
-                                 model_root = MODEL_ROOT,
                                  hf_id = HF_ID, 
-                                 hf_repo = HF_REPO)
+                                 hf_repo = HF_REPO, pretrained=not allow_local)
     if load_large:
         cht_large_model_cache=None
         if spec.get("model_cht_large") is not None:
-            cht_large_model_cache = get_cached_file(model_pth = spec.get("model_cht_large"),
-                                       model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
+            cht_large_model_cache = get_cached_file(model_pth = spec.get("model_cht_large"), hf_id = HF_ID, hf_repo = HF_REPO, allow_local=allow_local)
         cht_large = load_model(kind="cht", name="cht_model_large", 
                                  manifest_path=alt_cht_model_cache_json,
-                                 model_path=cht_large_model_cache,
-                                 model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
+                                 model_path=cht_large_model_cache, hf_id = HF_ID, hf_repo = HF_REPO, pretrained=not allow_local)
     
     if cht_between is not None:
         cht_between = override_modelmeta_from_args(cht_between, args, name="cht_model_between")
